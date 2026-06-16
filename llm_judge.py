@@ -22,9 +22,9 @@ load_dotenv()
 
 log = logging.getLogger(__name__)
 
-LLAMA_SERVER_BASE = "http://localhost:8080/v1"
-VISION_MODEL = "qwen3vl"
-TEXT_MODEL = "qwen3vl"
+LLAMA_SERVER_BASE = os.getenv("LLM_BASE_URL", "http://localhost:8080/v1")
+VISION_MODEL = os.getenv("LLM_VISION_MODEL", "qwen3vl")
+TEXT_MODEL = os.getenv("LLM_TEXT_MODEL", VISION_MODEL)
 
 
 def _client() -> OpenAI:
