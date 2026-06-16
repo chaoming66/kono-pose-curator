@@ -17,6 +17,7 @@ venv/
 agent_state.json
 feedback_history.json
 taste_profile.json
+pixiv_offsets.json
 seen_ids.db
 *.db
 

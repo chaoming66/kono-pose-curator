@@ -13,6 +13,7 @@ Flow per /run:
 
 import os
 import json
+import random
 import asyncio
 import logging
 import aiohttp
@@ -50,6 +51,8 @@ CONFIG = {
     "STATE_FILE":       Path("./agent_state.json"),
     "TASTE_FILE":       Path("./taste_profile.json"),
     "FEEDBACK_LOG":     Path("./feedback_history.json"),
+    "PIXIV_OFFSETS":    Path("./pixiv_offsets.json"),
+    "PIXIV_OFFSET_STEP": 30,
 }
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -126,90 +129,114 @@ def cleanup_seen(days: int = 90):
     if deleted:
         log.info(f"Cleaned up {deleted} old seen_ids (older than {days} days)")
 
+def _try_download_illust(api, illust, collected: list, prefix: str = "pixiv") -> bool:
+    """Download all pages of an illust into collected. Returns True if at least one page added."""
+    if illust.x_restrict != 0:
+        return False
+    if datetime.fromisoformat(illust.create_date).year < CONFIG["MIN_YEAR"]:
+        return False
+    if is_seen(illust.id):
+        log.info(f"Skipping seen: {illust.id}")
+        return False
+
+    pages = illust.meta_pages or []
+    mark_seen(illust.id)
+    added = False
+
+    if pages:
+        for page_idx, page in enumerate(pages[:CONFIG["MAX_PAGES_PER_ILLUST"]]):
+            if len(collected) >= CONFIG["BATCH_SIZE"]:
+                break
+            path = CONFIG["TEMP_DIR"] / f"{prefix}_{illust.id}_p{page_idx}.jpg"
+            if path.exists():
+                collected.append(path)
+                added = True
+                continue
+            url = page.image_urls.large or page.image_urls.medium
+            api.download(url, path=str(CONFIG["TEMP_DIR"]), name=path.name)
+            collected.append(path)
+            added = True
+    else:
+        path = CONFIG["TEMP_DIR"] / f"{prefix}_{illust.id}.jpg"
+        if path.exists():
+            collected.append(path)
+            added = True
+        else:
+            url = illust.meta_single_page.get("original_image_url") or \
+                  illust.image_urls.large or illust.image_urls.medium
+            api.download(url, path=str(CONFIG["TEMP_DIR"]), name=path.name)
+            collected.append(path)
+            added = True
+
+    if added:
+        log.info(f"Fetched {prefix} id={illust.id} pages={max(1, min(len(pages), CONFIG['MAX_PAGES_PER_ILLUST']))}")
+    return added
+
+
 def fetch_pixiv_images(tags: list[str]) -> list[Path]:
     init_seen_db()
     api = AppPixivAPI()
     api.auth(refresh_token=CONFIG["PIXIV_REFRESH_TOKEN"])
     CONFIG["TEMP_DIR"].mkdir(parents=True, exist_ok=True)
+
+    offsets = load_json(CONFIG["PIXIV_OFFSETS"], {})
     collected = []
 
-    for tag in tags:
+    # Shuffle tags so we don't always start with the same one,
+    # and cap per-tag pulls so multiple tags contribute to each run.
+    shuffled_tags = list(tags)
+    random.shuffle(shuffled_tags)
+    per_tag_limit = max(1, -(-CONFIG["BATCH_SIZE"] // max(1, len(shuffled_tags))))
+
+    for tag in shuffled_tags:
         if len(collected) >= CONFIG["BATCH_SIZE"]:
             break
+        tag_start_count = len(collected)
         try:
+            offset = offsets.get(tag, 0)
             result = api.search_illust(
                 tag,
                 search_target="partial_match_for_tags",
-                sort="popular_desc"
+                sort="popular_desc",
+                offset=offset,
             )
-            for illust in result.illusts:
+
+            illusts = result.illusts or []
+            if not illusts:
+                # Wrap around to top — we ran off the end
+                log.info(f"Tag '{tag}' offset={offset} empty, resetting to 0")
+                offsets[tag] = 0
+                continue
+
+            for illust in illusts:
+                if len(collected) - tag_start_count >= per_tag_limit:
+                    break
                 if len(collected) >= CONFIG["BATCH_SIZE"]:
                     break
-                if illust.x_restrict != 0:
-                    continue
-                if datetime.fromisoformat(illust.create_date).year < CONFIG["MIN_YEAR"]:
-                    continue
-                if is_seen(illust.id):
-                    log.info(f"Skipping seen: {illust.id}")
-                    continue
-                pages = illust.meta_pages or []
-                mark_seen(illust.id)
-                if pages:
-                    for page_idx, page in enumerate(pages[:CONFIG["MAX_PAGES_PER_ILLUST"]]):
-                        if len(collected) >= CONFIG["BATCH_SIZE"]:
-                            break
-                        path = CONFIG["TEMP_DIR"] / f"pixiv_{illust.id}_p{page_idx}.jpg"
-                        if path.exists():
-                            continue
-                        url = page.image_urls.large or page.image_urls.medium
-                        api.download(url, path=str(CONFIG["TEMP_DIR"]), name=path.name)
-                        collected.append(path)
-                else:
-                    path = CONFIG["TEMP_DIR"] / f"pixiv_{illust.id}.jpg"
-                    if path.exists():
-                        continue
-                    url = illust.meta_single_page.get("original_image_url") or \
-                          illust.image_urls.large or illust.image_urls.medium
-                    api.download(url, path=str(CONFIG["TEMP_DIR"]), name=path.name)
-                    collected.append(path)
-                log.info(f"Fetched tag={tag} id={illust.id} pages={max(1, min(len(pages), CONFIG['MAX_PAGES_PER_ILLUST']))}")
+                _try_download_illust(api, illust, collected, prefix="pixiv")
+
+            offsets[tag] = offset + CONFIG["PIXIV_OFFSET_STEP"]
         except Exception as e:
             log.warning(f"Tag '{tag}' fetch failed: {e}")
 
     if len(collected) < CONFIG["BATCH_SIZE"]:
         try:
-            result = api.illust_ranking(mode="day")
-            for illust in result.illusts:
-                if len(collected) >= CONFIG["BATCH_SIZE"]:
-                    break
-                if illust.x_restrict != 0:
-                    continue
-                if datetime.fromisoformat(illust.create_date).year < CONFIG["MIN_YEAR"]:
-                    continue
-                if is_seen(illust.id):
-                    continue
-                pages = illust.meta_pages or []
-                mark_seen(illust.id)
-                if pages:
-                    for page_idx, page in enumerate(pages[:CONFIG["MAX_PAGES_PER_ILLUST"]]):
-                        if len(collected) >= CONFIG["BATCH_SIZE"]:
-                            break
-                        path = CONFIG["TEMP_DIR"] / f"pixiv_rank_{illust.id}_p{page_idx}.jpg"
-                        if path.exists():
-                            continue
-                        url = page.image_urls.large or page.image_urls.medium
-                        api.download(url, path=str(CONFIG["TEMP_DIR"]), name=path.name)
-                        collected.append(path)
-                else:
-                    path = CONFIG["TEMP_DIR"] / f"pixiv_rank_{illust.id}.jpg"
-                    if path.exists():
-                        continue
-                    url = illust.meta_single_page.get("original_image_url") or illust.image_urls.large
-                    api.download(url, path=str(CONFIG["TEMP_DIR"]), name=path.name)
-                    collected.append(path)
-                log.info(f"Fetched ranking id={illust.id} pages={max(1, min(len(pages), CONFIG['MAX_PAGES_PER_ILLUST']))}")
+            rank_offset = offsets.get("__ranking__", 0)
+            result = api.illust_ranking(mode="day", offset=rank_offset)
+            illusts = result.illusts or []
+            if not illusts:
+                log.info(f"Ranking offset={rank_offset} empty, resetting to 0")
+                offsets["__ranking__"] = 0
+            else:
+                for illust in illusts:
+                    if len(collected) >= CONFIG["BATCH_SIZE"]:
+                        break
+                    _try_download_illust(api, illust, collected, prefix="pixiv_rank")
+                offsets["__ranking__"] = rank_offset + CONFIG["PIXIV_OFFSET_STEP"]
         except Exception as e:
             log.warning(f"Ranking fetch failed: {e}")
+
+    save_json(CONFIG["PIXIV_OFFSETS"], offsets)
 
     cleanup_seen(days=90)
     seen_names = set()
