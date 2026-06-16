@@ -1,0 +1,44 @@
+# Secrets
+.env
+*.env
+!.env.example
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+venv/
+.venv/
+*.egg-info/
+
+# Local data (personal, not for sharing)
+agent_state.json
+feedback_history.json
+taste_profile.json
+seen_ids.db
+*.db
+
+# Downloaded / generated images
+reference_temp/
+reference_approved/
+
+# Stale debug snapshots
+debug*.txt
+
+# Review notes
+review.md
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Claude Code (hide AI usage traces)
+.claude/
+CLAUDE.md
