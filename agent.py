@@ -16,9 +16,10 @@ import json
 import asyncio
 import logging
 import aiohttp
+from functools import wraps
 from pathlib import Path
 from datetime import datetime
-import sqlite3 
+import sqlite3
 from datetime import datetime, timedelta
 
 from pixivpy3 import AppPixivAPI
@@ -53,6 +54,16 @@ CONFIG = {
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger(__name__)
+
+def authorized_only(handler):
+    @wraps(handler)
+    async def wrapper(update, context, *args, **kwargs):
+        chat = update.effective_chat
+        if chat is None or str(chat.id) != str(CONFIG["TELEGRAM_CHAT_ID"]):
+            log.warning(f"Unauthorized access from chat_id={chat.id if chat else 'None'}")
+            return
+        return await handler(update, context, *args, **kwargs)
+    return wrapper
 
 # ─────────────────────────────────────────
 # PERSISTENCE
@@ -279,6 +290,7 @@ META_DISCARD_REASONS = ["角色太幼齒", "畫風不對", "其他原因"]
 # ─────────────────────────────────────────
 # CALLBACK HANDLER (👍👎 and feature selection)
 # ─────────────────────────────────────────
+@authorized_only
 async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
@@ -378,6 +390,7 @@ async def _handle_feature_select(query, context):
     await _check_taste_update(context)
 
 
+@authorized_only
 async def handle_text_input(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = str(update.effective_user.id)
     state = load_state()
@@ -435,6 +448,7 @@ def _log_feedback(action: str, meta: dict, explicit_feature: str | None = None, 
 # ─────────────────────────────────────────
 # /run COMMAND
 # ─────────────────────────────────────────
+@authorized_only
 async def handle_run(update: Update, context: ContextTypes.DEFAULT_TYPE):
     bot = context.bot
     taste = load_taste()
@@ -559,6 +573,7 @@ async def handle_run(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # ─────────────────────────────────────────
 # /taste COMMAND — show current profile
 # ─────────────────────────────────────────
+@authorized_only
 async def handle_taste(update: Update, context: ContextTypes.DEFAULT_TYPE):
     taste = load_taste()
     feedback = load_feedback()
@@ -593,6 +608,7 @@ async def handle_taste(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # ─────────────────────────────────────────
 # /reset_taste COMMAND
 # ─────────────────────────────────────────
+@authorized_only
 async def handle_reset_taste(update: Update, context: ContextTypes.DEFAULT_TYPE):
     CONFIG["TASTE_FILE"].unlink(missing_ok=True)
     CONFIG["FEEDBACK_LOG"].unlink(missing_ok=True)
