@@ -100,6 +100,8 @@ def judge_image(image_path: Path, taste_profile: dict, recent_feedback: list = [
 {chr(10).join(f'- {d}' for d in disliked_recent) if disliked_recent else '- 尚無'}
 """
 
+    threshold = taste_profile.get("min_score_threshold", 6)
+
     prompt = f"""你是一位專業的姿勢參考圖策展人，服務對象是繪製成熟、撫媚但SFW女性角色的動漫插畫師。
 
 分析這張圖片，評估它作為姿勢參考的價值。
@@ -109,10 +111,12 @@ def judge_image(image_path: Path, taste_profile: dict, recent_feedback: list = [
 {explicit_context}
 {recent_context}
 
+畫師目前的最低接受分數為 {threshold}。低於此分數的圖將被自動跳過。
+
 只用JSON回覆，格式如下：
 {{
     "score": <整數 0-10>,
-    "worth_generating": <score >= 6 時為 true>,
+    "worth_generating": <score >= {threshold} 時為 true>,
     "pose_description": "<詳細描述姿勢：身體角度、重心分佈、四肢位置、視線方向、表情、構圖>",
     "key_features": ["<特徵1>", "<特徵2>", "<特徵3>"],
     "reason": "<給出此分數的原因>"
@@ -248,8 +252,8 @@ def update_taste(taste_profile: dict, feedback_history: list[dict]) -> dict:
     liked = [f for f in feedback_history if f["action"] == "save"]
     disliked = [f for f in feedback_history if f["action"] == "discard"]
 
-    liked_descriptions = [f["judge_result"].get("pose_description", "") for f in liked[-10:]]
-    disliked_descriptions = [f["judge_result"].get("pose_description", "") for f in disliked[-10:]]
+    liked_descriptions = [d for f in liked[-10:] if (d := f.get("judge_result", {}).get("pose_description", "").strip())]
+    disliked_descriptions = [d for f in disliked[-10:] if (d := f.get("judge_result", {}).get("pose_description", "").strip())]
     liked_explicit = [f["explicit_feature"] for f in liked[-10:] if f.get("explicit_feature")]
     disliked_explicit = [f["explicit_feature"] for f in disliked[-10:] if f.get("explicit_feature")]
 

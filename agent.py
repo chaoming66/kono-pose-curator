@@ -414,10 +414,15 @@ async def _check_taste_update(context):
 
 
 def _log_feedback(action: str, meta: dict, explicit_feature: str | None = None, reason_type: str | None = None):
+    judge_result = meta.get("judge_result", {})
+    if not judge_result and not explicit_feature:
+        log.warning(f"Skipping empty feedback: action={action} (no judge_result, no explicit_feature)")
+        return
+
     feedback = load_feedback()
     entry = {
         "action": action,
-        "judge_result": meta.get("judge_result", {}),
+        "judge_result": judge_result,
         "prompt_used": meta.get("prompt_used", ""),
         "timestamp": datetime.now().isoformat(),
     }
