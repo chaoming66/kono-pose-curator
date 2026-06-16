@@ -1,0 +1,6 @@
+aiohttp==3.13.5
+openai==1.51.0
+pillow==12.2.0
+pixivpy3==3.7.5
+python-dotenv==1.2.2
+python-telegram-bot==22.7
